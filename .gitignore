@@ -1,0 +1,6 @@
+backend/.env
+backend/uploads/
+backend/version.json
+backend/venv/
+__pycache__/
+*.pyc

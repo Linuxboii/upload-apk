@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APK Update Server</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>APK Update Server</h1>
+    <p>Upload a new release and your app will pick it up automatically.</p>
+  </header>
+
+  <!-- Current version -->
+  <div class="card">
+    <h2>Current Release</h2>
+    <div id="versionDisplay">
+      <p class="no-version">Loading…</p>
+    </div>
+  </div>
+
+  <!-- Upload form -->
+  <div class="card">
+    <h2>Upload New Version</h2>
+    <form id="uploadForm">
+      <div class="field">
+        <label for="version">Version string</label>
+        <input type="text" id="version" placeholder="e.g. 1.2.3" autocomplete="off" required />
+      </div>
+
+      <div class="field">
+        <label>APK file</label>
+        <div class="file-input-wrapper" id="fileWrapper">
+          <input type="file" id="apkFile" accept=".apk" required />
+          <p class="file-label" id="fileLabel">
+            <strong>Choose file</strong> or drag &amp; drop
+          </p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="apiKey">API key</label>
+        <input type="password" id="apiKey" placeholder="Your secret API key" required />
+      </div>
+
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" id="progressFill"></div>
+        </div>
+        <p class="progress-label" id="progressLabel">0%</p>
+      </div>
+
+      <div class="alert" id="alertBox"></div>
+
+      <button type="submit" id="submitBtn">Upload APK</button>
+    </form>
+  </div>
+
+  <!-- History -->
+  <div class="card">
+    <h2>Upload History</h2>
+    <div id="historyContainer">
+      <p class="no-version">Loading…</p>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = 'https://upload-apk.avlokai.com';
+
+    // Restore saved API key
+    window.addEventListener('DOMContentLoaded', () => {
+      const saved = localStorage.getItem('apiKey');
+      if (saved) document.getElementById('apiKey').value = saved;
+      loadCurrentVersion();
+      loadHistory();
+    });
+
+    // Show selected filename
+    document.getElementById('apkFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      const wrapper = document.getElementById('fileWrapper');
+      const label = document.getElementById('fileLabel');
+      if (file) {
+        wrapper.classList.add('has-file');
+        label.innerHTML = `<strong>${file.name}</strong> (${formatBytes(file.size)})`;
+      } else {
+        wrapper.classList.remove('has-file');
+        label.innerHTML = '<strong>Choose file</strong> or drag &amp; drop';
+      }
+    });
+
+    document.getElementById('uploadForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      uploadAPK();
+    });
+
+    function uploadAPK() {
+      const version = document.getElementById('version').value.trim();
+      const file = document.getElementById('apkFile').files[0];
+      const apiKey = document.getElementById('apiKey').value.trim();
+
+      if (!version || !file || !apiKey) return;
+
+      localStorage.setItem('apiKey', apiKey);
+      hideAlert();
+
+      const formData = new FormData();
+      formData.append('version', version);
+      formData.append('apk', file);
+
+      const btn = document.getElementById('submitBtn');
+      const progressWrap = document.getElementById('progressWrap');
+      const fill = document.getElementById('progressFill');
+      const progressLabel = document.getElementById('progressLabel');
+
+      btn.disabled = true;
+      progressWrap.style.display = 'block';
+      fill.style.width = '0%';
+      progressLabel.textContent = '0%';
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/api/upload`);
+      xhr.setRequestHeader('X-API-Key', apiKey);
+
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 100);
+          fill.style.width = `${pct}%`;
+          progressLabel.textContent = `${pct}%`;
+        }
+      });
+
+      xhr.addEventListener('load', () => {
+        btn.disabled = false;
+        progressWrap.style.display = 'none';
+        if (xhr.status === 200) {
+          showAlert('success', `Version ${version} uploaded successfully.`);
+          document.getElementById('version').value = '';
+          document.getElementById('apkFile').value = '';
+          document.getElementById('fileWrapper').classList.remove('has-file');
+          document.getElementById('fileLabel').innerHTML = '<strong>Choose file</strong> or drag &amp; drop';
+          loadCurrentVersion();
+          loadHistory();
+        } else {
+          let msg = 'Upload failed.';
+          try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (_) {}
+          showAlert('error', msg);
+        }
+      });
+
+      xhr.addEventListener('error', () => {
+        btn.disabled = false;
+        progressWrap.style.display = 'none';
+        showAlert('error', 'Network error — check your connection and try again.');
+      });
+
+      xhr.send(formData);
+    }
+
+    async function loadCurrentVersion() {
+      const el = document.getElementById('versionDisplay');
+      try {
+        const res = await fetch(`${API_BASE}/api/version`);
+        if (res.status === 404) {
+          el.innerHTML = '<p class="no-version">No APK uploaded yet.</p>';
+          return;
+        }
+        const data = await res.json();
+        const date = new Date(data.uploaded_at).toLocaleString();
+        el.innerHTML = `
+          <div class="version-display">
+            <span class="version-badge">v${escHtml(data.version)}</span>
+          </div>
+          <p class="version-detail">${formatBytes(data.size_bytes)} &nbsp;·&nbsp; Uploaded ${date}</p>
+          <p class="version-detail" style="margin-top:6px">
+            <a href="${escHtml(data.download_url)}" style="color:var(--accent);font-size:13px">Download latest APK</a>
+          </p>
+        `;
+      } catch (_) {
+        el.innerHTML = '<p class="no-version" style="color:var(--error)">Failed to reach server.</p>';
+      }
+    }
+
+    async function loadHistory() {
+      const el = document.getElementById('historyContainer');
+      try {
+        const res = await fetch(`${API_BASE}/api/versions`);
+        const versions = await res.json();
+        if (!versions.length) {
+          el.innerHTML = '<p class="no-version">No uploads yet.</p>';
+          return;
+        }
+        // newest first
+        const rows = [...versions].reverse().map((v, i) => `
+          <tr>
+            <td>${i === 0 ? '<span class="tag">latest</span>' : ''} v${escHtml(v.version)}</td>
+            <td>${formatBytes(v.size_bytes)}</td>
+            <td>${new Date(v.uploaded_at).toLocaleDateString()}</td>
+          </tr>
+        `).join('');
+        el.innerHTML = `
+          <table class="history-table">
+            <thead><tr><th>Version</th><th>Size</th><th>Date</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (_) {
+        el.innerHTML = '<p class="no-version" style="color:var(--error)">Failed to load history.</p>';
+      }
+    }
+
+    function showAlert(type, msg) {
+      const box = document.getElementById('alertBox');
+      box.textContent = msg;
+      box.className = `alert ${type} show`;
+    }
+
+    function hideAlert() {
+      document.getElementById('alertBox').className = 'alert';
+    }
+
+    function formatBytes(b) {
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+      return `${b} B`;
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+  </script>
+</body>
+</html>
